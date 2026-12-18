@@ -2,13 +2,20 @@
 #define DB_HPP
 
 #include "class.hpp"
-#include <sqlite3.h>
 #include <iostream>
+#include <sqlite3.h>
 #include <string>
 
 using namespace std;
 
-// Initialize SQLite3 database and create the instructions table if it doesn't exist
+// Helper: safely read a text column from an SQLite row
+inline string db_col_text(sqlite3_stmt *stmt, int col)
+{
+    const unsigned char *txt = sqlite3_column_text(stmt, col);
+    return txt ? reinterpret_cast<const char *>(txt) : "";
+}
+
+// Create the instructions table if it does not exist yet
 inline bool init_database(const string &db_name)
 {
     sqlite3 *db = nullptr;
@@ -18,7 +25,7 @@ inline bool init_database(const string &db_name)
         return false;
     }
 
-    const char *create_sql =
+    const char *sql =
         "CREATE TABLE IF NOT EXISTS instructions ("
         "id INTEGER PRIMARY KEY AUTOINCREMENT,"
         "category INTEGER NOT NULL,"
@@ -31,17 +38,16 @@ inline bool init_database(const string &db_name)
         "example TEXT"
         ");";
 
-    char *err_msg = nullptr;
-    if (sqlite3_exec(db, create_sql, nullptr, nullptr, &err_msg) != SQLITE_OK)
+    char *err = nullptr;
+    bool ok = (sqlite3_exec(db, sql, nullptr, nullptr, &err) == SQLITE_OK);
+    if (!ok)
     {
-        cerr << "[SQLite Error] Table creation failed: " << err_msg << endl;
-        sqlite3_free(err_msg);
-        sqlite3_close(db);
-        return false;
+        cerr << "[SQLite Error] Table creation failed: " << err << endl;
+        sqlite3_free(err);
     }
 
     sqlite3_close(db);
-    return true;
+    return ok;
 }
 
 // Load all instructions from SQLite3 into the 5 Doubly Linked Lists
@@ -49,16 +55,14 @@ inline int load_from_sqlite(const string &db_name, ins_list lists[5])
 {
     sqlite3 *db = nullptr;
     if (sqlite3_open(db_name.c_str(), &db) != SQLITE_OK)
-    {
         return -1;
-    }
 
-    const char *select_sql =
+    const char *sql =
         "SELECT category, mnemonic, syntax, bytes, description, action, flags, example "
         "FROM instructions ORDER BY id ASC;";
 
     sqlite3_stmt *stmt = nullptr;
-    if (sqlite3_prepare_v2(db, select_sql, -1, &stmt, nullptr) != SQLITE_OK)
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
     {
         sqlite3_close(db);
         return -1;
@@ -68,23 +72,12 @@ inline int load_from_sqlite(const string &db_name, ins_list lists[5])
     while (sqlite3_step(stmt) == SQLITE_ROW)
     {
         int cat = sqlite3_column_int(stmt, 0);
-        auto get_col = [&](int col) -> string
-        {
-            const unsigned char *txt = sqlite3_column_text(stmt, col);
-            return txt ? reinterpret_cast<const char *>(txt) : "";
-        };
-
-        string mnem = get_col(1);
-        string syn = get_col(2);
-        string bytes = get_col(3);
-        string desc = get_col(4);
-        string act = get_col(5);
-        string flg = get_col(6);
-        string ex = get_col(7);
-
         if (cat >= 0 && cat < 5)
         {
-            lists[cat].add_tail(new ins(mnem, syn, bytes, desc, act, flg, ex));
+            lists[cat].add_tail(new ins(
+                db_col_text(stmt, 1), db_col_text(stmt, 2), db_col_text(stmt, 3),
+                db_col_text(stmt, 4), db_col_text(stmt, 5), db_col_text(stmt, 6),
+                db_col_text(stmt, 7)));
             count++;
         }
     }
@@ -94,25 +87,23 @@ inline int load_from_sqlite(const string &db_name, ins_list lists[5])
     return count;
 }
 
-// Synchronize all 5 Doubly Linked Lists to SQLite3 (called after Create / Update / Delete)
+// Save all 5 Doubly Linked Lists into SQLite3 (called after Create / Update / Delete)
 inline bool sync_to_sqlite(const string &db_name, ins_list lists[5])
 {
     sqlite3 *db = nullptr;
     if (sqlite3_open(db_name.c_str(), &db) != SQLITE_OK)
-    {
         return false;
-    }
 
-    char *err_msg = nullptr;
-    sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, &err_msg);
-    sqlite3_exec(db, "DELETE FROM instructions;", nullptr, nullptr, &err_msg);
+    sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
+    sqlite3_exec(db, "DELETE FROM instructions;", nullptr, nullptr, nullptr);
 
-    const char *insert_sql =
-        "INSERT INTO instructions (category, mnemonic, syntax, bytes, description, action, flags, example) "
+    const char *sql =
+        "INSERT INTO instructions "
+        "(category, mnemonic, syntax, bytes, description, action, flags, example) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?);";
 
     sqlite3_stmt *stmt = nullptr;
-    if (sqlite3_prepare_v2(db, insert_sql, -1, &stmt, nullptr) != SQLITE_OK)
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
     {
         sqlite3_close(db);
         return false;
@@ -120,8 +111,7 @@ inline bool sync_to_sqlite(const string &db_name, ins_list lists[5])
 
     for (int cat = 0; cat < 5; cat++)
     {
-        ins *curr = lists[cat].get_head();
-        while (curr != nullptr)
+        for (ins *curr = lists[cat].get_head(); curr != nullptr; curr = curr->get_next())
         {
             sqlite3_bind_int(stmt, 1, cat);
             sqlite3_bind_text(stmt, 2, curr->get_mnemonic().c_str(), -1, SQLITE_TRANSIENT);
@@ -134,12 +124,11 @@ inline bool sync_to_sqlite(const string &db_name, ins_list lists[5])
 
             sqlite3_step(stmt);
             sqlite3_reset(stmt);
-            curr = curr->get_next();
         }
     }
 
     sqlite3_finalize(stmt);
-    sqlite3_exec(db, "COMMIT;", nullptr, nullptr, &err_msg);
+    sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
     sqlite3_close(db);
     return true;
 }

@@ -1,30 +1,33 @@
 #ifndef USER_HPP
 #define USER_HPP
 
-#include <sqlite3.h>
-#include <iostream>
-#include <iomanip>
-#include <sstream>
-#include <string>
 #include <ctime>
 #include <functional>
+#include <iomanip>
+#include <iostream>
+#include <sqlite3.h>
+#include <sstream>
+#include <string>
+#include <vector>
 
 using namespace std;
 
+// Represents a logged-in student account
 class Student
 {
 private:
-    int id;
+    int id = -1;
     string username;
-    int streak;
+    int streak = 0;
     string last_active_date;
     string created_at;
 
 public:
-    Student() : id(-1), username(""), streak(0), last_active_date(""), created_at("") {}
+    Student() = default;
 
     Student(int uid, string uname, int st, string last_date, string created)
-        : id(uid), username(uname), streak(st), last_active_date(last_date), created_at(created) {}
+        : id(uid), username(uname), streak(st),
+          last_active_date(last_date), created_at(created) {}
 
     // Getters
     int get_id() const { return id; }
@@ -38,7 +41,23 @@ public:
     void set_last_active_date(const string &d) { last_active_date = d; }
 };
 
-// Helper: Current full timestamp "YYYY-MM-DD HH:MM:SS"
+// One row from the milestones history table
+struct MilestoneRow
+{
+    string timestamp;
+    string activity_type;
+    string details;
+    string score;
+};
+
+// Helper: safely read a text column from an SQLite row
+inline string user_col_text(sqlite3_stmt *stmt, int col)
+{
+    const unsigned char *txt = sqlite3_column_text(stmt, col);
+    return txt ? reinterpret_cast<const char *>(txt) : "";
+}
+
+// Current timestamp: "YYYY-MM-DD HH:MM:SS"
 inline string get_current_timestamp()
 {
     time_t now = time(nullptr);
@@ -48,7 +67,7 @@ inline string get_current_timestamp()
     return ss.str();
 }
 
-// Helper: Date string with day offset (0 = today, -1 = yesterday) in "YYYY-MM-DD"
+// Date string with day offset (0 = today, -1 = yesterday): "YYYY-MM-DD"
 inline string get_date_offset(int days_offset = 0)
 {
     time_t target = time(nullptr) + (days_offset * 86400);
@@ -58,14 +77,13 @@ inline string get_date_offset(int days_offset = 0)
     return ss.str();
 }
 
-// Simple password hash using std::hash (no external crypto dependency)
+// Simple salted hash for student passwords
 inline string hash_password(const string &pw)
 {
-    size_t h = hash<string>{}(pw + "_8085_salt");
-    return to_string(h);
+    return to_string(hash<string>{}(pw + "_8085_salt"));
 }
 
-// Create students and milestones tables in SQLite3
+// Create students and milestones tables if they do not exist
 inline bool init_user_tables(const string &db_name)
 {
     sqlite3 *db = nullptr;
@@ -92,19 +110,18 @@ inline bool init_user_tables(const string &db_name)
         ");";
 
     char *err = nullptr;
-    if (sqlite3_exec(db, sql, nullptr, nullptr, &err) != SQLITE_OK)
+    bool ok = (sqlite3_exec(db, sql, nullptr, nullptr, &err) == SQLITE_OK);
+    if (!ok)
     {
         cerr << "[SQLite User Table Error] " << err << endl;
         sqlite3_free(err);
-        sqlite3_close(db);
-        return false;
     }
 
     sqlite3_close(db);
-    return true;
+    return ok;
 }
 
-// Log a timestamped activity or quiz milestone for the student
+// Save a timestamped activity or quiz milestone for the student
 inline void log_milestone(const string &db_name, int student_id,
                           const string &activity_type, const string &details,
                           const string &score = "-")
@@ -136,29 +153,17 @@ inline void log_milestone(const string &db_name, int student_id,
     sqlite3_close(db);
 }
 
-// Update daily learning streak based on last_active_date
+// Update daily streak based on last active date
 inline void refresh_student_streak(const string &db_name, Student &student)
 {
     string today = get_date_offset(0);
     string yesterday = get_date_offset(-1);
     string last = student.get_last_active_date();
 
-    int new_streak = student.get_streak();
     if (last == today)
-    {
-        // Already active today; streak stays the same
-        return;
-    }
-    else if (last == yesterday)
-    {
-        // Consecutive day! Increment streak
-        new_streak += 1;
-    }
-    else
-    {
-        // Missed one or more days; reset streak to 1
-        new_streak = 1;
-    }
+        return; // Already active today
+
+    int new_streak = (last == yesterday) ? (student.get_streak() + 1) : 1;
 
     sqlite3 *db = nullptr;
     if (sqlite3_open(db_name.c_str(), &db) != SQLITE_OK)
@@ -182,7 +187,7 @@ inline void refresh_student_streak(const string &db_name, Student &student)
     sqlite3_close(db);
 }
 
-// Student Sign Up
+// Create a new student account
 inline bool signup_student(const string &db_name, const string &username,
                            const string &password, Student &out_student)
 {
@@ -222,13 +227,11 @@ inline bool signup_student(const string &db_name, const string &username,
     sqlite3_close(db);
 
     if (ok)
-    {
         log_milestone(db_name, out_student.get_id(), "SIGN_UP", "Created student account");
-    }
     return ok;
 }
 
-// Student Log In
+// Log in an existing student account
 inline bool login_student(const string &db_name, const string &username,
                           const string &password, Student &out_student)
 {
@@ -250,13 +253,12 @@ inline bool login_student(const string &db_name, const string &username,
 
         if (sqlite3_step(stmt) == SQLITE_ROW)
         {
-            int uid = sqlite3_column_int(stmt, 0);
-            string uname = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 1));
-            int st = sqlite3_column_int(stmt, 2);
-            string last_d = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 3));
-            string created = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 4));
-
-            out_student = Student(uid, uname, st, last_d, created);
+            out_student = Student(
+                sqlite3_column_int(stmt, 0),
+                user_col_text(stmt, 1),
+                sqlite3_column_int(stmt, 2),
+                user_col_text(stmt, 3),
+                user_col_text(stmt, 4));
             found = true;
         }
     }
@@ -272,61 +274,7 @@ inline bool login_student(const string &db_name, const string &username,
     return found;
 }
 
-// Display Student Profile, Streak, Quiz History, and Recent Activity Milestones
-inline void show_student_milestones(const string &db_name, const Student &student)
-{
-    cout << "\n==========================================" << endl;
-    cout << "       STUDENT PROFILE & MILESTONES       " << endl;
-    cout << "==========================================" << endl;
-    cout << "  Student       : " << student.get_username() << " (ID #" << student.get_id() << ")" << endl;
-    cout << "  Member Since  : " << student.get_created_at() << endl;
-    cout << "  Daily Streak  : " << student.get_streak() << " day(s)" << endl;
-    cout << "  Last Active   : " << student.get_last_active_date() << endl;
-    cout << "------------------------------------------" << endl;
-    cout << "  Recent Milestones & Quiz History:" << endl;
-
-    sqlite3 *db = nullptr;
-    if (sqlite3_open(db_name.c_str(), &db) != SQLITE_OK)
-        return;
-
-    const char *sql =
-        "SELECT timestamp, activity_type, details, score "
-        "FROM milestones WHERE student_id = ? ORDER BY id DESC LIMIT 15;";
-
-    sqlite3_stmt *stmt = nullptr;
-    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) == SQLITE_OK)
-    {
-        sqlite3_bind_int(stmt, 1, student.get_id());
-        int count = 0;
-        while (sqlite3_step(stmt) == SQLITE_ROW)
-        {
-            string ts = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0));
-            string type = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 1));
-            string det = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 2));
-            string scr = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 3));
-
-            cout << "  [" << ts << "] " << left << setw(10) << type << " | " << det;
-            if (scr != "-")
-                cout << " (Score: " << scr << ")";
-            cout << endl;
-            count++;
-        }
-        if (count == 0)
-            cout << "  No milestones recorded yet." << endl;
-    }
-
-    sqlite3_finalize(stmt);
-    sqlite3_close(db);
-    cout << "==========================================" << endl;
-}
-struct MilestoneRow
-{
-    string timestamp;
-    string activity_type;
-    string details;
-    string score;
-};
-
+// Fetch the latest 25 milestones for the GUI table
 inline vector<MilestoneRow> fetch_student_milestones(const string &db_name, int student_id)
 {
     vector<MilestoneRow> rows;
@@ -344,16 +292,48 @@ inline vector<MilestoneRow> fetch_student_milestones(const string &db_name, int 
         sqlite3_bind_int(stmt, 1, student_id);
         while (sqlite3_step(stmt) == SQLITE_ROW)
         {
-            MilestoneRow r;
-            r.timestamp = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0));
-            r.activity_type = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 1));
-            r.details = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 2));
-            r.score = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 3));
-            rows.push_back(r);
+            rows.push_back({
+                user_col_text(stmt, 0),
+                user_col_text(stmt, 1),
+                user_col_text(stmt, 2),
+                user_col_text(stmt, 3)
+            });
         }
     }
+
     sqlite3_finalize(stmt);
     sqlite3_close(db);
     return rows;
 }
+
+// Console display helper for student milestones
+inline void show_student_milestones(const string &db_name, const Student &student)
+{
+    cout << "\n==========================================" << endl;
+    cout << "       STUDENT PROFILE & MILESTONES       " << endl;
+    cout << "==========================================" << endl;
+    cout << "  Student       : " << student.get_username() << " (ID #" << student.get_id() << ")" << endl;
+    cout << "  Member Since  : " << student.get_created_at() << endl;
+    cout << "  Daily Streak  : " << student.get_streak() << " day(s)" << endl;
+    cout << "  Last Active   : " << student.get_last_active_date() << endl;
+    cout << "------------------------------------------" << endl;
+
+    vector<MilestoneRow> rows = fetch_student_milestones(db_name, student.get_id());
+    if (rows.empty())
+    {
+        cout << "  No milestones recorded yet." << endl;
+    }
+    else
+    {
+        for (const auto &r : rows)
+        {
+            cout << "  [" << r.timestamp << "] " << left << setw(10) << r.activity_type << " | " << r.details;
+            if (r.score != "-")
+                cout << " (Score: " << r.score << ")";
+            cout << endl;
+        }
+    }
+    cout << "==========================================" << endl;
+}
+
 #endif

@@ -1,85 +1,58 @@
 #ifndef CLASS_HPP
 #define CLASS_HPP
 
-#include <iostream>
+#include <cctype>
 #include <fstream>
+#include <iostream>
 #include <sstream>
 #include <string>
-#include <cctype>
 
 using namespace std;
 
+// Remove leading and trailing spaces/newlines
 inline string trim(const string &str)
 {
     size_t first = str.find_first_not_of(" \t\r\n");
     if (first == string::npos)
         return "";
     size_t last = str.find_last_not_of(" \t\r\n");
-    return str.substr(first, (last - first + 1));
+    return str.substr(first, last - first + 1);
 }
 
+// Convert a string to UPPERCASE
 inline string to_upper(string s)
 {
     for (char &c : s)
-        c = toupper(static_cast<unsigned char>(c));
+        c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
     return s;
 }
 
+// One node in the Doubly Linked List (represents one 8085 instruction)
 class ins
 {
 private:
     string mnemonic;
     string syntax;
-    string bytes;
+    string bytes = "1";
     string description;
     string action;
-    string flags;
+    string flags = "None";
     string example;
-    ins *next;
-    ins *prev;
+    ins *next = nullptr;
+    ins *prev = nullptr;
 
 public:
-    // Overloaded Constructor 1: Default
-    ins()
-    {
-        mnemonic = "";
-        syntax = "";
-        bytes = "1";
-        description = "";
-        action = "";
-        flags = "None";
-        example = "";
-        next = nullptr;
-        prev = nullptr;
-    }
+    // Constructor 1: Default
+    ins() = default;
 
-    // Overloaded Constructor 2: 3 Parameters (Quick creation)
+    // Constructor 2: Quick 3-parameter creation
     ins(string m, string desc, string ex)
-    {
-        mnemonic = m;
-        syntax = m;
-        bytes = "1";
-        description = desc;
-        action = "";
-        flags = "None";
-        example = ex;
-        next = nullptr;
-        prev = nullptr;
-    }
+        : mnemonic(m), syntax(m), description(desc), example(ex) {}
 
-    // Overloaded Constructor 3: Full 7 Parameters
+    // Constructor 3: Full 7-parameter creation
     ins(string m, string syn, string b, string desc, string act, string flg, string ex)
-    {
-        mnemonic = m;
-        syntax = syn;
-        bytes = b;
-        description = desc;
-        action = act;
-        flags = flg;
-        example = ex;
-        next = nullptr;
-        prev = nullptr;
-    }
+        : mnemonic(m), syntax(syn), bytes(b), description(desc),
+          action(act), flags(flg), example(ex) {}
 
     // Getters
     string get_mnemonic() const { return mnemonic; }
@@ -114,29 +87,25 @@ public:
     }
 };
 
+// Doubly Linked List storing a category of 8085 instructions (supports CRUD)
 class ins_list
 {
 private:
-    ins *head;
-    ins *tail;
-    int size;
+    ins *head = nullptr;
+    ins *tail = nullptr;
+    int size = 0;
 
 public:
-    ins_list()
-    {
-        head = nullptr;
-        tail = nullptr;
-        size = 0;
-    }
+    ins_list() = default;
 
     ~ins_list()
     {
-        ins *t = head;
-        while (t != nullptr)
+        ins *curr = head;
+        while (curr != nullptr)
         {
-            ins *next_node = t->get_next();
-            delete t;
-            t = next_node;
+            ins *next_node = curr->get_next();
+            delete curr;
+            curr = next_node;
         }
     }
 
@@ -144,13 +113,12 @@ public:
     ins *get_head() const { return head; }
     ins *get_tail() const { return tail; }
 
-    // CRUD - CREATE (Overloaded Method 1: Insert existing node pointer)
+    // CREATE: Append an existing node to the end of the list
     void add_tail(ins *new_ins)
     {
         if (size == 0)
         {
-            head = new_ins;
-            tail = new_ins;
+            head = tail = new_ins;
         }
         else
         {
@@ -161,59 +129,50 @@ public:
         size++;
     }
 
-    // CRUD - CREATE (Overloaded Method 2: Construct and insert from strings)
+    // CREATE: Construct a node from strings and append it
     void add_tail(string mnemonic, string desc, string example)
     {
-        ins *node = new ins(mnemonic, desc, example);
-        add_tail(node);
+        add_tail(new ins(mnemonic, desc, example));
     }
 
-    // CRUD - READ (Overloaded Method 1: Search by mnemonic or syntax)
+    // READ: Find an instruction by mnemonic or syntax
     ins *search_ins(const string &target) const
     {
         string q = to_upper(trim(target));
-        ins *t = head;
-        while (t != nullptr)
+        for (ins *curr = head; curr != nullptr; curr = curr->get_next())
         {
-            if (to_upper(t->get_mnemonic()) == q || to_upper(t->get_syntax()) == q)
-            {
-                return t;
-            }
-            t = t->get_next();
+            if (to_upper(curr->get_mnemonic()) == q || to_upper(curr->get_syntax()) == q)
+                return curr;
         }
         return nullptr;
     }
 
-    // CRUD - READ (Overloaded Method 2: Search by 0-based index)
+    // READ: Find an instruction by 0-based index
     ins *search_ins(int index) const
     {
         if (index < 0 || index >= size)
             return nullptr;
-        ins *t = head;
+        ins *curr = head;
         for (int i = 0; i < index; i++)
-        {
-            t = t->get_next();
-        }
-        return t;
+            curr = curr->get_next();
+        return curr;
     }
 
-    // CRUD - UPDATE: Modify an existing instruction's details
-    bool update_ins(const string &target, const string &new_desc, const string &new_flags, const string &new_ex)
+    // UPDATE: Change an existing instruction's description, flags, or example
+    bool update_ins(const string &target, const string &new_desc,
+                    const string &new_flags, const string &new_ex)
     {
         ins *found = search_ins(target);
         if (found == nullptr)
             return false;
 
-        if (!new_desc.empty())
-            found->set_description(new_desc);
-        if (!new_flags.empty())
-            found->set_flags(new_flags);
-        if (!new_ex.empty())
-            found->set_example(new_ex);
+        if (!new_desc.empty()) found->set_description(new_desc);
+        if (!new_flags.empty()) found->set_flags(new_flags);
+        if (!new_ex.empty()) found->set_example(new_ex);
         return true;
     }
 
-    // CRUD - DELETE: Remove node from Doubly Linked List and free memory
+    // DELETE: Remove a node from the Doubly Linked List and free its memory
     bool delete_ins(const string &target)
     {
         ins *found = search_ins(target);
@@ -222,8 +181,7 @@ public:
 
         if (found == head && found == tail)
         {
-            head = nullptr;
-            tail = nullptr;
+            head = tail = nullptr;
         }
         else if (found == head)
         {
@@ -250,16 +208,14 @@ public:
     {
         string q = to_upper(trim(target));
         int count = 0;
-        ins *t = head;
-        while (t != nullptr)
+        for (ins *curr = head; curr != nullptr; curr = curr->get_next())
         {
-            if (to_upper(t->get_mnemonic()) == q || to_upper(t->get_syntax()) == q)
+            if (to_upper(curr->get_mnemonic()) == q || to_upper(curr->get_syntax()) == q)
             {
-                t->print();
+                curr->print();
                 cout << endl;
                 count++;
             }
-            t = t->get_next();
         }
         return count;
     }
@@ -271,19 +227,17 @@ public:
             cout << "  (No instructions in this category)" << endl;
             return;
         }
-        ins *t = head;
         int idx = 1;
-        while (t != nullptr)
+        for (ins *curr = head; curr != nullptr; curr = curr->get_next())
         {
             cout << idx++ << ".";
-            t->print();
+            curr->print();
             cout << endl;
-            t = t->get_next();
         }
     }
 };
 
-// FILE I/O - SAVE: Persist all 5 Doubly Linked Lists to disk (pipe-delimited format)
+// FILE I/O: Save all 5 lists to a pipe-delimited text file
 inline bool save_instructions_to_file(const string &filename, ins_list lists[5])
 {
     ofstream out(filename);
@@ -292,25 +246,18 @@ inline bool save_instructions_to_file(const string &filename, ins_list lists[5])
 
     for (int cat = 0; cat < 5; cat++)
     {
-        ins *curr = lists[cat].get_head();
-        while (curr != nullptr)
+        for (ins *curr = lists[cat].get_head(); curr != nullptr; curr = curr->get_next())
         {
-            out << cat << "|"
-                << curr->get_mnemonic() << "|"
-                << curr->get_syntax() << "|"
-                << curr->get_bytes() << "|"
-                << curr->get_description() << "|"
-                << curr->get_action() << "|"
-                << curr->get_flags() << "|"
+            out << cat << "|" << curr->get_mnemonic() << "|" << curr->get_syntax() << "|"
+                << curr->get_bytes() << "|" << curr->get_description() << "|"
+                << curr->get_action() << "|" << curr->get_flags() << "|"
                 << curr->get_example() << "\n";
-            curr = curr->get_next();
         }
     }
-    out.close();
     return true;
 }
 
-// FILE I/O - LOAD SAVED DB: Reads pipe-delimited storage file
+// FILE I/O: Load all 5 lists from a pipe-delimited text file
 inline bool load_saved_instructions(const string &filename, ins_list lists[5])
 {
     ifstream in(filename);
@@ -322,9 +269,9 @@ inline bool load_saved_instructions(const string &filename, ins_list lists[5])
     {
         if (trim(line).empty())
             continue;
+
         stringstream ss(line);
         string cat_str, mnem, syn, bytes, desc, act, flg, ex;
-
         getline(ss, cat_str, '|');
         getline(ss, mnem, '|');
         getline(ss, syn, '|');
@@ -336,20 +283,22 @@ inline bool load_saved_instructions(const string &filename, ins_list lists[5])
 
         int cat = stoi(cat_str);
         if (cat >= 0 && cat < 5)
-        {
             lists[cat].add_tail(new ins(mnem, syn, bytes, desc, act, flg, ex));
-        }
     }
-    in.close();
     return true;
 }
 
-// FILE I/O - SEED FROM instruction.txt: Initial parse from reference text file
+// FILE I/O: Seed initial instructions from instruction.txt
 inline bool load_from_reference_txt(const string &filename, ins_list lists[5])
 {
     ifstream file(filename);
     if (!file.is_open())
         return false;
+
+    const char *headers[5] = {
+        "DATA TRANSFER INSTRUCTIONS", "ARITHMETIC INSTRUCTIONS",
+        "LOGICAL INSTRUCTIONS", "BRANCH INSTRUCTIONS", "CONTROL INSTRUCTIONS"
+    };
 
     string line;
     int current_cat = -1;
@@ -361,78 +310,49 @@ inline bool load_from_reference_txt(const string &filename, ins_list lists[5])
         if (t.empty() || t[0] == '=' || t[0] == '-')
             continue;
 
-        if (t.find("DATA TRANSFER INSTRUCTIONS") != string::npos)
+        // Check if this line starts a new category section
+        bool switched = false;
+        for (int i = 0; i < 5; i++)
         {
-            current_cat = 0;
-            current_ins = nullptr;
-            continue;
+            if (t.find(headers[i]) != string::npos)
+            {
+                current_cat = i;
+                current_ins = nullptr;
+                switched = true;
+                break;
+            }
         }
-        if (t.find("ARITHMETIC INSTRUCTIONS") != string::npos)
-        {
-            current_cat = 1;
-            current_ins = nullptr;
-            continue;
-        }
-        if (t.find("LOGICAL INSTRUCTIONS") != string::npos)
-        {
-            current_cat = 2;
-            current_ins = nullptr;
-            continue;
-        }
-        if (t.find("BRANCH INSTRUCTIONS") != string::npos)
-        {
-            current_cat = 3;
-            current_ins = nullptr;
-            continue;
-        }
-        if (t.find("CONTROL INSTRUCTIONS") != string::npos)
-        {
-            current_cat = 4;
-            current_ins = nullptr;
-            continue;
-        }
-
-        if (current_cat == -1)
+        if (switched || current_cat == -1)
             continue;
 
+        // Indented lines belong to the current instruction's details
         if (current_ins != nullptr && (line[0] == ' ' || line[0] == '\t'))
         {
-            if (t.find("Meaning :") == 0)
-                current_ins->set_description(trim(t.substr(9)));
-            else if (t.find("Action  :") == 0)
-                current_ins->set_action(trim(t.substr(9)));
-            else if (t.find("Flags   :") == 0)
-                current_ins->set_flags(trim(t.substr(9)));
-            else if (t.find("Example :") == 0)
-                current_ins->set_example(trim(t.substr(9)));
+            if (t.find("Meaning :") == 0)      current_ins->set_description(trim(t.substr(9)));
+            else if (t.find("Action  :") == 0) current_ins->set_action(trim(t.substr(9)));
+            else if (t.find("Flags   :") == 0) current_ins->set_flags(trim(t.substr(9)));
+            else if (t.find("Example :") == 0) current_ins->set_example(trim(t.substr(9)));
             else if (!current_ins->get_description().empty() && t.find(":") == string::npos)
-            {
                 current_ins->set_description(current_ins->get_description() + " " + t);
-            }
             continue;
         }
 
+        // New instruction header line (contains "Opcode:")
         size_t op_pos = t.find("Opcode:");
         if (op_pos != string::npos)
         {
             string syn = trim(t.substr(0, op_pos));
-            string byte_val = "1";
             size_t b_pos = t.find("Bytes:");
-            if (b_pos != string::npos)
-                byte_val = trim(t.substr(b_pos + 6));
+            string byte_val = (b_pos != string::npos) ? trim(t.substr(b_pos + 6)) : "1";
 
-            string mnem = syn;
             size_t sp_pos = syn.find(' ');
-            if (sp_pos != string::npos)
-                mnem = syn.substr(0, sp_pos);
-
+            string mnem = (sp_pos != string::npos) ? syn.substr(0, sp_pos) : syn;
             string default_flags = (current_cat == 0) ? "None" : "Varies";
+
             current_ins = new ins(mnem, syn, byte_val, "", "", default_flags, "");
             lists[current_cat].add_tail(current_ins);
         }
     }
-
-    file.close();
     return true;
 }
 
